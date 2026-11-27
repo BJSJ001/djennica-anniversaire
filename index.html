@@ -44,7 +44,9 @@
     background: radial-gradient(ellipse at 50% 38%, #2a1240 0%, #12071f 45%, #05020b 80%);
     transition: opacity .9s ease, transform .9s ease;
   }
-  #intro.leaving { opacity: 0; transform: scale(1.15); pointer-events: none; }
+  /* la carte est « aspirée » dans le portail */
+  #intro.leaving { opacity: 0; transform: scale(.35) rotate(-8deg); filter: blur(6px); pointer-events: none;
+    transition: opacity 1s ease, transform 1s cubic-bezier(.55,0,.75,.2), filter 1s ease; }
 
   /* fond vivant : aurores, étoiles, poussières d'or */
   .aurora { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .55; pointer-events: none; }
@@ -173,7 +175,7 @@
 
   /* ================= ÉCRAN 2 : TROU DE VER ================= */
   #space { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 5; }
-  #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 95; }
+  #flash { position: fixed; inset: 0; background: radial-gradient(circle, #fff 0%, #fff3f8 35%, #f1ddff 100%); opacity: 0; pointer-events: none; z-index: 95; }
 
   /* ================= ÉCRAN 3 : LA GALAXIE 3D ================= */
   #galaxy {
@@ -587,55 +589,135 @@ MEMORIES.forEach((m, i) => {
 });
 
 /* ============================ TROU DE VER ============================ */
+/* 3 temps : un portail doré s'ouvre → plongée dans un tunnel de lumière
+   qui ondule et tourne → une galaxie grandit au bout, puis flash. */
 function wormhole(done) {
-  const D = 4200, RINGS = 28;
-  const stars = Array.from({ length: 700 }, () => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random(), pz: 1 }));
-  let offset = 0, start = null, last = 0;
-  ctx.fillStyle = "#07040f"; ctx.fillRect(0, 0, W, H);
+  const D = 6200, TAU = Math.PI * 2;
+  const PAL = [[176, 110, 255], [255, 95, 165], [255, 214, 140], [140, 170, 255]]; // violet, rose, or, bleu
+  const N = W < 700 ? 1100 : 1900;
+  const spawn = z => ({ th: Math.random() * TAU, z, pz: z, s: 0.5 + Math.random() * 1.7, c: PAL[(Math.random() * 4) | 0], rr: 0.8 + Math.random() * 0.45 });
+  const parts = Array.from({ length: N }, () => spawn(0.05 + Math.random() * 0.95));
+  // petite galaxie spirale qui attend au bout du tunnel
+  const mini = Array.from({ length: 520 }, (_, i) => {
+    const u = Math.pow(Math.random(), 0.7), arm = i % 3;
+    return { r: u, a: arm * TAU / 3 + u * 5 + (Math.random() - 0.5) * 0.7, c: u < 0.3 ? PAL[2] : PAL[(Math.random() * 2) | 0], s: 0.6 + Math.random() * 1.2 };
+  });
+  const smooth = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  const easeInOut = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  let start = null, last = 0, travel = 0;
+
+  ctx.fillStyle = "#05020b"; ctx.fillRect(0, 0, W, H);
 
   function frame(t) {
     if (start === null) { start = t; last = t; }
-    const dt = Math.min(50, t - last); last = t;
+    const dt = Math.min(50, t - last) / 1000; last = t;
     const p = Math.min(1, (t - start) / D);
-    const speed = (0.00025 + p * p * 0.0028) * dt;
-    const cx = W / 2, cy = H / 2, k = Math.max(W, H) * 0.5;
+    const cx0 = W / 2, cy0 = H / 2;
+    const M = Math.min(W, H), diag = Math.hypot(W, H) / 2;
+    const R0 = M * 0.1;
+    const speed = 0.07 + 1.75 * easeInOut(Math.min(1, p / 0.85));
+    const roll = t * 0.00035 + easeInOut(p) * 3.2;
+    travel += speed * dt;
+
+    // tremblement léger pendant l'accélération
+    const shake = smooth(0.55, 0.8, p) * (1 - smooth(0.86, 0.95, p)) * 2.5;
+    const cx = cx0 + Math.sin(t * 0.09) * shake, cy = cy0 + Math.cos(t * 0.11) * shake;
+    // le tunnel ondule, puis se redresse pour arriver pile sur la galaxie
+    const bend = M * 0.32 * (1 - smooth(0.62, 0.9, p));
+    const center = z => [
+      cx + Math.sin(t * 0.0008 + z * 2.6) * bend * z,
+      cy + Math.cos(t * 0.0006 + z * 2.1) * bend * 0.7 * z,
+    ];
+    const project = (th, z, rr) => {
+      const [ox, oy] = center(z), r = (R0 * rr) / z;
+      return [ox + Math.cos(th + roll) * r, oy + Math.sin(th + roll) * r];
+    };
 
     ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = `rgba(7,4,15,${0.35 - p * 0.2})`;
+    ctx.fillStyle = `rgba(5,2,11,${0.42 - smooth(0.5, 0.9, p) * 0.22})`;
     ctx.fillRect(0, 0, W, H);
+
+    // ouverture du portail
+    const open = smooth(0, 0.2, p);
+    const clipR = 8 + open * (diag + 40);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, clipR, 0, TAU); ctx.clip();
     ctx.globalCompositeOperation = "lighter";
 
-    offset = (offset + speed * 1.4) % (1 / RINGS);
-    for (let i = RINGS; i >= 1; i--) {
-      const z = i / RINGS - offset;
-      if (z <= 0.02) continue;
-      const r = (k * 0.18) / z;
-      const ox = Math.sin(z * 5 + t * 0.0015) * 70 * z * (1 - p * 0.6);
-      const oy = Math.cos(z * 4 + t * 0.0012) * 50 * z * (1 - p * 0.6);
-      const a = Math.min(1, (1 - z) * 1.2) * (0.25 + p * 0.5);
-      ctx.strokeStyle = `hsla(${265 + z * 70 - p * 40}, 85%, ${55 + (1 - z) * 20}%, ${a})`;
-      ctx.lineWidth = 1 + (1 - z) * 3;
-      ctx.beginPath();
-      ctx.ellipse(cx + ox, cy + oy, r, r * 0.92, t * 0.0004 + z * 2, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (const s of stars) {
-      s.pz = s.z; s.z -= speed * 2.2;
-      if (s.z <= 0.01) { s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; s.z = 1; s.pz = 1; }
-      const f = k * 0.35, b = 1 - s.z;
-      ctx.strokeStyle = `hsla(${210 + s.x * 60}, 90%, ${70 + b * 25}%, ${0.3 + b * 0.7})`;
-      ctx.lineWidth = 0.6 + b * 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + s.x / s.pz * f, cy + s.y / s.pz * f);
-      ctx.lineTo(cx + s.x / s.z * f, cy + s.y / s.z * f);
-      ctx.stroke();
-    }
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, k * (0.15 + p * 0.9));
-    g.addColorStop(0, `rgba(255,240,255,${0.15 + p * 0.6})`);
-    g.addColorStop(1, "rgba(255,240,255,0)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // halo au bout du tunnel
+    const [ex, ey] = center(1);
+    const endR = R0 * (1.2 + 30 * Math.pow(smooth(0.6, 1, p), 2.2));
+    const eg = ctx.createRadialGradient(ex, ey, 0, ex, ey, endR * 1.6);
+    eg.addColorStop(0, `rgba(255,236,250,${0.25 + p * 0.5})`);
+    eg.addColorStop(0.35, `rgba(200,120,255,${0.12 + p * 0.25})`);
+    eg.addColorStop(1, "rgba(120,60,200,0)");
+    ctx.fillStyle = eg; ctx.fillRect(0, 0, W, H);
 
-    if (p > 0.82) flash.style.opacity = ((p - 0.82) / 0.18).toFixed(3);
+    // la galaxie qui grandit au bout
+    const gs = endR * 0.9, gRot = t * 0.0012;
+    for (const m of mini) {
+      const a = m.a + gRot;
+      const x = ex + Math.cos(a) * m.r * gs, y = ey + Math.sin(a) * m.r * gs * 0.55;
+      ctx.fillStyle = `rgba(${m.c[0]},${m.c[1]},${m.c[2]},${(0.25 + 0.6 * (1 - m.r)) * (0.4 + p * 0.6)})`;
+      ctx.fillRect(x, y, m.s, m.s);
+    }
+
+    // rubans en spirale sur les parois
+    for (let arm = 0; arm < 4; arm++) {
+      const col = PAL[arm];
+      let prev = null;
+      for (let z = 1; z >= 0.05; z -= 0.025) {
+        const th = arm * TAU / 4 + z * 7 - travel * 5;
+        const pt = project(th, z, 1.02);
+        if (prev) {
+          const near = 1 - z;
+          ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${0.06 + near * 0.32})`;
+          ctx.lineWidth = 0.5 + near * near * 9;
+          ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+        }
+        prev = pt;
+      }
+    }
+
+    // particules du tunnel en traînées
+    const twist = (0.5 + 2.2 * p) * dt;
+    for (let i = 0; i < parts.length; i++) {
+      const q = parts[i];
+      q.pz = q.z; q.z -= speed * dt; q.th += twist;
+      if (q.z <= 0.035) { parts[i] = spawn(1); continue; }
+      const a = project(q.th - twist, q.pz, q.rr), b = project(q.th, q.z, q.rr);
+      const near = 1 - q.z;
+      ctx.strokeStyle = `rgba(${q.c[0]},${q.c[1]},${q.c[2]},${Math.min(1, near * 1.5) * (0.35 + 0.65 * open)})`;
+      ctx.lineWidth = 0.3 + q.s * near * 2.2;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    ctx.restore();
+
+    // anneau doré du portail
+    if (open < 1) {
+      ctx.globalCompositeOperation = "lighter";
+      const ringA = 1 - smooth(0.7, 1, open);
+      [[16, 0.12], [7, 0.3], [2.2, 0.95]].forEach(([w, a]) => {
+        ctx.strokeStyle = `rgba(246,226,176,${a * ringA})`;
+        ctx.lineWidth = w;
+        ctx.beginPath(); ctx.arc(cx, cy, clipR, 0, TAU); ctx.stroke();
+      });
+      // étincelles qui tournent sur l'anneau
+      for (let k = 0; k < 40; k++) {
+        const ang = k / 40 * TAU + t * 0.004 * (k % 2 ? 1 : -1.3);
+        ctx.fillStyle = `rgba(255,240,210,${0.8 * ringA})`;
+        ctx.fillRect(cx + Math.cos(ang) * clipR - 1, cy + Math.sin(ang) * clipR - 1, 2.4, 2.4);
+      }
+    }
+
+    // vignette pour la profondeur
+    ctx.globalCompositeOperation = "source-over";
+    const vg = ctx.createRadialGradient(cx0, cy0, M * 0.25, cx0, cy0, diag);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(0,0,0,.55)");
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+    if (p > 0.86) flash.style.opacity = smooth(0.86, 1, p).toFixed(3);
     if (p < 1) requestAnimationFrame(frame); else done();
   }
   requestAnimationFrame(frame);
@@ -875,8 +957,8 @@ openBtn.addEventListener("click", () => {
   startMusic();                 // le clic autorise le son
   openBtn.disabled = true;
   intro.classList.add("leaving");
+  setTimeout(() => { intro.style.display = "none"; }, 1000);
   setTimeout(() => {
-    intro.style.display = "none";
     wormhole(() => {
       started = true;
       buildGalaxy();
@@ -889,7 +971,7 @@ openBtn.addEventListener("click", () => {
       setTimeout(() => $("headline").classList.add("show"), 3800);
       setTimeout(() => $("hint").classList.add("show"), 5000);
     });
-  }, 700);
+  }, 250);
 });
 </script>
 </body>
